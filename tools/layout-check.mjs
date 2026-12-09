@@ -1,7 +1,7 @@
 import { devices, chromium } from '@playwright/test';
 import { ensureFixture } from './fixture.mjs';
 
-const BASE = process.env.BASE ?? BASE;
+const BASE = process.env.BASE ?? 'http://127.0.0.1:4321';
 const FILE = ensureFixture(process.env.AUDIO);
 
 const profiles = [

@@ -375,6 +375,35 @@ body {
   appearance: none;
 }
 
+/*
+ * `margin-inline-start: auto` pins it right in place of a spacer, which saves
+ * the flex gap a spacer would add — 4 px that the 320 px layout needs. The
+ * negative block margin keeps the full 44 px tap target without making this
+ * row taller than the playhead row, whose fields are 38 px.
+ */
+.readout__action {
+  flex: 0 0 auto;
+  margin-block: -3px;
+  margin-inline-start: auto;
+  padding: 0 10px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.readout__action-short {
+  display: none;
+}
+
+@media (max-width: 389px) {
+  .readout__action-long {
+    display: none;
+  }
+
+  .readout__action-short {
+    display: inline;
+  }
+}
+
 .readout__field::placeholder {
   color: var(--text-dim);
   opacity: 1;
