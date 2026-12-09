@@ -19,6 +19,12 @@ function writeFixture(name: string, channels = 2, seconds = 3, sampleRate = 4410
   return path;
 }
 
+/** `m:ss.cc`, as the readout shows it, in seconds. */
+function parseTimecode(text: string): number {
+  const [minutes, seconds] = text.split(':');
+  return Number(minutes) * 60 + Number(seconds);
+}
+
 const FIXTURE = writeFixture('fixture.wav');
 const MONO_FIXTURE = writeFixture('mono.wav', 1);
 
@@ -226,6 +232,46 @@ test.describe('editor', () => {
 
     await play.click();
     await expect(play).toHaveAttribute('aria-label', 'Play');
+  });
+
+  test('plays again after the system suspends audio, from where it stopped', async ({ page }) => {
+    // Keep hold of every AudioContext the app makes, so the test can do to one
+    // what iOS does when the app goes to the background.
+    await page.addInitScript(() => {
+      const Native = window.AudioContext;
+      const made: AudioContext[] = [];
+      (window as unknown as { contexts: AudioContext[] }).contexts = made;
+      window.AudioContext = class extends Native {
+        constructor(options?: AudioContextOptions) {
+          super(options);
+          made.push(this);
+        }
+      };
+    });
+    await openFixture(page);
+    const play = page.locator('[data-action="play"]');
+    const playhead = page.locator('#readout-playhead');
+    const contexts = () =>
+      page.evaluate(() =>
+        (window as unknown as { contexts: AudioContext[] }).contexts.map((context) => context.state),
+      );
+
+    await play.click();
+    await expect(play).toHaveAttribute('aria-label', 'Pause');
+    await expect.poll(() => playhead.inputValue()).not.toBe('0:00.00');
+
+    await page.evaluate(() => (window as unknown as { contexts: AudioContext[] }).contexts[0].suspend());
+
+    // The transport stops honestly, keeping its place.
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+    const stoppedAt = parseTimecode(await playhead.inputValue());
+    expect(stoppedAt).toBeGreaterThan(0);
+
+    // The next tap on Play starts a fresh context and carries on from there.
+    await play.click();
+    await expect(play).toHaveAttribute('aria-label', 'Pause');
+    expect(await contexts()).toEqual(['closed', 'running']);
+    await expect.poll(async () => parseTimecode(await playhead.inputValue())).toBeGreaterThan(stoppedAt);
   });
 
   test('exports a WAV file', async ({ page }) => {

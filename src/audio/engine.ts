@@ -15,6 +15,9 @@ export type EngineState = 'stopped' | 'playing';
 /** How long `ensureContext` waits for a resume that may never settle. */
 const RESUME_TIMEOUT_MS = 400;
 
+/** How long `checkAfterReturn` watches the context clock for movement. */
+const CLOCK_PROBE_MS = 300;
+
 export interface PlayOptions {
   from: number;
   to?: number | null;
@@ -36,9 +39,19 @@ export class AudioEngine {
   /** A one-shot audition source; see `playPreview`. */
   private preview: AudioBufferSourceNode | null = null;
 
+  /** Whether the current context has ever reached `running`. */
+  private contextHasRun = false;
+  /** Set when the context reports `running` but its clock has stopped. */
+  private contextStale = false;
+
   onStateChange: ((state: EngineState) => void) | null = null;
-  /** Fires when a preview reaches its end on its own. */
+  /** Fires when a preview reaches its end on its own, or is cut off by the system. */
   onPreviewEnd: (() => void) | null = null;
+  /**
+   * Fires when the system takes audio away mid-playback and the engine stops
+   * the transport itself, with the position it stopped at in seconds.
+   */
+  onInterrupted: ((seconds: number) => void) | null = null;
 
   /**
    * The AudioContext, created on first use and left in whatever state it is in.
@@ -80,9 +93,27 @@ export class AudioEngine {
    * after the editor sat unresponsive for several minutes running Declick on
    * a long track: an interruption during that stretch is far more likely than
    * during any of this app's other, near-instant operations.
+   *
+   * Resuming is still not always enough, which is why a context that has run
+   * before and stopped is replaced rather than resumed. In WebKit's
+   * `AudioContext::resume`, when the context's media session is still
+   * interrupted once the destination restarts, the state is set back to
+   * `interrupted` and the promise is parked until the session reports
+   * `running` again — which, after the page has been in the background, may
+   * never happen. A context created and resumed inside a gesture has a fresh
+   * media session and starts. Everything that matters survives the swap: an
+   * AudioBuffer belongs to no context, so the decoded track is reused as is.
+   *
+   * The replacement and the `resume()` both happen before the first `await`,
+   * because that is the part of this method that runs inside the caller's tap.
    */
   async ensureContext(): Promise<AudioContext> {
-    const ctx = this.createContextIfNeeded();
+    let ctx = this.createContextIfNeeded();
+    if (ctx.state === 'running' && !this.contextStale) {
+      this.contextHasRun = true;
+      return ctx;
+    }
+    if (this.contextStale || this.contextHasRun) ctx = this.replaceContext();
     if (ctx.state !== 'running') {
       await Promise.race([
         ctx.resume().catch(() => undefined),
@@ -92,17 +123,96 @@ export class AudioEngine {
     return ctx;
   }
 
-  private createContextIfNeeded(): AudioContext {
-    if (!this.ctx) {
-      const Ctor: typeof AudioContext =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new Ctor({ latencyHint: 'interactive' });
-      this.gain = this.ctx.createGain();
-      this.gain.connect(this.ctx.destination);
-      configureAudioSession();
+  /** True when the next `ensureContext` will replace the context rather than resume it. */
+  get needsNewContext(): boolean {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    return this.contextStale || (this.contextHasRun && ctx.state !== 'running');
+  }
+
+  /**
+   * Run when the page becomes visible again. A context can come back from the
+   * background reporting `running` while its clock no longer moves, which is
+   * silent playback with no state change to catch. So this watches the clock
+   * briefly, and if it is stopped — or the context is not running at all —
+   * stops the transport where it is and marks the context for replacement on
+   * the next tap. It never replaces the context itself: outside a gesture, the
+   * new one could not start.
+   */
+  async checkAfterReturn(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || !this.contextHasRun) return;
+
+    const before = ctx.currentTime;
+    if (ctx.state === 'running') {
+      await new Promise<void>((resolve) => setTimeout(resolve, CLOCK_PROBE_MS));
+      if (ctx !== this.ctx) return;
+      if (ctx.state === 'running' && ctx.currentTime > before) return;
     }
-    return this.ctx;
+    this.contextStale = true;
+    this.haltForInterruption();
+  }
+
+  private createContextIfNeeded(): AudioContext {
+    return this.ctx ?? this.installContext();
+  }
+
+  private installContext(): AudioContext {
+    const Ctor: typeof AudioContext =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctor({ latencyHint: 'interactive' });
+    const gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    this.ctx = ctx;
+    this.gain = gain;
+    this.contextHasRun = ctx.state === 'running';
+    this.contextStale = false;
+    ctx.onstatechange = () => this.handleContextState(ctx);
+    configureAudioSession();
+    return ctx;
+  }
+
+  private replaceContext(): AudioContext {
+    const old = this.ctx;
+    this.haltForInterruption();
+    if (old) old.onstatechange = null;
+    this.ctx = null;
+    this.gain = null;
+    const ctx = this.installContext();
+    void old?.close().catch(() => undefined);
+    return ctx;
+  }
+
+  private handleContextState(ctx: AudioContext): void {
+    if (ctx !== this.ctx) return;
+    if (ctx.state === 'running') {
+      this.contextHasRun = true;
+      return;
+    }
+    // A call, another app taking audio, or the page going to the background.
+    // A suspended context's clock stops too, so the position is still right.
+    this.haltForInterruption();
+  }
+
+  /**
+   * Stops the transport and any preview because the system took audio away,
+   * keeping the position, so the UI offers Play again instead of showing a
+   * transport that claims to run while nothing is heard.
+   */
+  private haltForInterruption(): void {
+    if (this.preview) {
+      this.stopPreview();
+      this.onPreviewEnd?.();
+    }
+    if (this.state !== 'playing') return;
+    const position = this.currentTime;
+    this.stopSource();
+    this.pausedAt = position;
+    // Before the state change, so listeners re-reading the document on that
+    // change already see the playhead where playback stopped.
+    this.onInterrupted?.(position);
+    this.setState('stopped');
   }
 
   get context(): AudioContext | null {
@@ -273,20 +383,6 @@ export class AudioEngine {
   setVolume(value: number): void {
     if (this.gain && this.ctx) {
       this.gain.gain.setTargetAtTime(clamp(value, 0, 1), this.ctx.currentTime, 0.01);
-    }
-  }
-
-  /**
-   * Re-arms audio after an interruption (a call, or the tab going background).
-   *
-   * `!== 'running'`, not `=== 'suspended'`: see `ensureContext` for why —
-   * this is the path meant to catch exactly the interruption that puts Safari
-   * into its own `interrupted` state, so gating on the standard state name
-   * alone made it a no-op for the one case it exists for.
-   */
-  async resumeAfterInterruption(): Promise<void> {
-    if (this.ctx && this.ctx.state !== 'running' && this.state === 'playing') {
-      await this.ctx.resume();
     }
   }
 

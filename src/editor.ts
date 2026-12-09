@@ -82,6 +82,9 @@ export class Editor {
 
   constructor() {
     this.engine.onStateChange = () => this.emit();
+    this.engine.onInterrupted = (seconds) => {
+      this.playheadSamples = Math.max(0, Math.min(this.totalSamples, Math.round(seconds * this.sampleRate)));
+    };
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -107,7 +110,7 @@ export class Editor {
       // object, not a running one, and awaiting a resume outside a user gesture
       // can hang forever. See AudioEngine.acquireContext.
       const ctx = this.engine.acquireContext();
-      const { pcm, via } = await decodeAudioFile(data, ctx);
+      const { pcm, via, shortfall } = await decodeAudioFile(data, ctx);
       if (frameCount(pcm) === 0) throw new Error('That file contains no audio.');
 
       this.history.clear();
@@ -116,7 +119,17 @@ export class Editor {
       this.selection = null;
       this.playheadSamples = 0;
       this.dirty = false;
-      if (via === 'wav-fallback') {
+      if (shortfall && via === 'wav-fallback') {
+        this.notice = {
+          kind: 'info',
+          text: `This device decoded only ${formatDuration(shortfall.decodedSeconds)}, so the built-in WAV reader opened all ${formatDuration(shortfall.expectedSeconds)}.`,
+        };
+      } else if (shortfall) {
+        this.notice = {
+          kind: 'error',
+          text: `This device decoded only ${formatDuration(shortfall.decodedSeconds)} of ${formatDuration(shortfall.expectedSeconds)}. The rest of the file is missing.`,
+        };
+      } else if (via === 'wav-fallback') {
         this.notice = { kind: 'info', text: 'Opened with the built-in WAV reader.' };
       }
     });

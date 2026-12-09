@@ -332,33 +332,44 @@ export class App {
       if (document.visibilityState === 'hidden') {
         void this.snapshot();
       } else {
-        void this.editor.engine.resumeAfterInterruption();
+        void this.editor.engine.checkAfterReturn();
       }
     });
     // `pagehide` is the one iOS reliably delivers when a tab is being discarded.
     window.addEventListener('pagehide', () => void this.snapshot());
+    // A page restored from the back-forward cache gets `pageshow`, not always a
+    // visibility change.
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) void this.editor.engine.checkAfterReturn();
+    });
   }
 
   /**
-   * Starts the audio context on the first touch after it exists.
+   * Starts or replaces the audio context on any tap, so audio is live again by
+   * the time the user reaches a button that plays something.
    *
    * Opening a file creates the context but deliberately does not resume it —
    * see `AudioEngine.acquireContext` for why awaiting that outside a gesture
-   * hangs. So the context is left suspended, and this puts it into `running` on
-   * the next tap anywhere, which means the transport is already live by the
-   * time the user reaches the play button. It unsubscribes once that lands.
+   * hangs. Coming back to the app can leave it interrupted or frozen, which
+   * `AudioEngine.ensureContext` fixes by replacing it. Either needs a gesture.
+   *
+   * Both `pointerdown` and `pointerup`: under the HTML spec's user-activation
+   * rules a touch activates the page on `pointerup`, not `pointerdown`, so
+   * `pointerdown` alone may not be allowed to start audio on a phone. The Play
+   * and Preview buttons do not depend on this — they call `ensureContext` from
+   * their own click — so this only gets audio ready a tap earlier. It stays
+   * subscribed, since an interruption can happen at any time.
    */
   private bindAudioUnlock(): void {
     const unlock = (): void => {
-      const context = this.editor.engine.context;
+      const engine = this.editor.engine;
+      const context = engine.context;
       if (!context) return;
-      if (context.state === 'running') {
-        document.removeEventListener('pointerdown', unlock, true);
-        return;
-      }
-      void this.editor.engine.ensureContext();
+      if (context.state === 'running' && !engine.needsNewContext) return;
+      void engine.ensureContext();
     };
     document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('pointerup', unlock, true);
   }
 
   // -------------------------------------------------------------------- files
@@ -872,9 +883,11 @@ export class App {
     toast.dataset.kind = kind;
     toast.hidden = false;
     clearTimeout(this.toastTimer);
+    // Long messages get roughly the time it takes to read them.
+    const minimum = kind === 'error' ? 3600 : 2200;
     this.toastTimer = window.setTimeout(() => {
       toast.hidden = true;
-    }, kind === 'error' ? 3600 : 2200);
+    }, Math.max(minimum, text.length * 70));
   }
 
   /** Repaints on every frame while the transport is running, and only then. */

@@ -6,20 +6,42 @@
  * failure on something that is recognisably a WAV falls through to our own
  * parser rather than showing the user an error.
  */
+import { mediaLength } from './media-length';
 import type { Pcm } from './pcm';
 import { decodeWav, isWav } from './wav';
+
+/**
+ * How far short of the file's own length a decode may come before it counts
+ * as lost audio. MP3 and AAC encoder delay and padding move the end by a few
+ * tens of milliseconds, so this is well clear of that.
+ */
+const SHORTFALL_TOLERANCE_SECONDS = 1;
 
 export interface DecodedAudio {
   pcm: Pcm;
   /** How the file was read; surfaced in the UI when the fallback kicks in. */
   via: 'platform' | 'wav-fallback';
+  /**
+   * Set when the platform decoder returned noticeably less audio than the file
+   * describes. For a WAV that has already been put right by reading it with
+   * our own parser; for anything else `pcm` is the shorter decode.
+   */
+  shortfall?: { decodedSeconds: number; expectedSeconds: number };
 }
 
 export async function decodeAudioFile(data: ArrayBuffer, ctx: BaseAudioContext): Promise<DecodedAudio> {
+  const expected = mediaLength(new Uint8Array(data));
   try {
     // decodeAudioData detaches the ArrayBuffer it is given, so hand it a copy
     // and keep the original intact for the fallback path.
     const audioBuffer = await ctx.decodeAudioData(data.slice(0));
+    if (expected && expected.seconds - audioBuffer.duration > SHORTFALL_TOLERANCE_SECONDS) {
+      const shortfall = { decodedSeconds: audioBuffer.duration, expectedSeconds: expected.seconds };
+      if (expected.format === 'wav') {
+        return { pcm: decodeWav(new Uint8Array(data)), via: 'wav-fallback', shortfall };
+      }
+      return { pcm: fromAudioBuffer(audioBuffer), via: 'platform', shortfall };
+    }
     return { pcm: fromAudioBuffer(audioBuffer), via: 'platform' };
   } catch (error) {
     const bytes = new Uint8Array(data);
