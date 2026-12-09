@@ -81,7 +81,7 @@ test.describe('editor', () => {
   test('keeps every control at a thumb-sized tap target', async ({ page }) => {
     await openFixture(page);
 
-    const controls = page.locator('.tool, .transport .button, .bottombar .button');
+    const controls = page.locator('.tool, .readout .button, .transport .button, .bottombar .button');
     const count = await controls.count();
     expect(count).toBeGreaterThan(10);
 
@@ -123,6 +123,39 @@ test.describe('editor', () => {
 
     await page.locator('[data-command="trim"]').click();
     await expect(page.locator('#readout-duration')).toHaveText('0:01.50');
+  });
+
+  test('selects the whole track from the selection row', async ({ page }) => {
+    await openFixture(page);
+    await expect(page.locator('[data-command="trim"]')).toBeDisabled();
+
+    await page.locator('#select-all').click();
+
+    await expect(page.locator('#readout-selection-start')).toHaveValue('0:00.00');
+    await expect(page.locator('#readout-selection-end')).toHaveValue('0:03.00');
+    await expect(page.locator('[data-command="trim"]')).toBeEnabled();
+
+    // A partial selection is replaced, not extended.
+    await selectMiddle(page);
+    await expect(page.locator('#readout-selection-start')).not.toHaveValue('0:00.00');
+    await page.locator('#select-all').click();
+    await expect(page.locator('#readout-selection-start')).toHaveValue('0:00.00');
+    await expect(page.locator('#readout-selection-end')).toHaveValue('0:03.00');
+  });
+
+  test('labels select all in full on a wide phone and briefly on a narrow one', async ({ page }) => {
+    await openFixture(page);
+    const button = page.locator('#select-all');
+    await expect(button).toHaveAccessibleName('Select all');
+    await expect(button).toHaveText(/^\s*Select all\s*$/, { useInnerText: true });
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(button).toHaveAccessibleName('Select all');
+    await expect(button).toHaveText(/^\s*All\s*$/, { useInnerText: true });
+    const box = await button.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
   });
 
   test('types a playhead position into the readout', async ({ page }) => {
@@ -174,7 +207,7 @@ test.describe('editor', () => {
 
   test('select all then delete is refused rather than emptying the track', async ({ page }) => {
     await openFixture(page);
-    await page.locator('[data-command="select-all"]').click();
+    await page.locator('.tools [data-command="select-all"]').click();
     await page.locator('[data-command="delete"]').click();
 
     await expect(page.locator('#toast')).toContainText('empty track');

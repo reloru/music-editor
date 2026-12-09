@@ -119,7 +119,22 @@
             placeholder="—"
             aria-label="Selection end"
           />
-          <span class="readout__spacer"></span>
+          <!--
+            Sits beside the fields it fills in. Narrow phones show "All" — next
+            to two selection times that is unambiguous, and "Select all" does
+            not fit beside them below about 390 px. The aria-label holds the
+            full name either way.
+          -->
+          <button
+            id="select-all"
+            class="button readout__action"
+            type="button"
+            data-command="select-all"
+            aria-label="Select all"
+          >
+            <span class="readout__action-long" aria-hidden="true">Select all</span>
+            <span class="readout__action-short" aria-hidden="true">All</span>
+          </button>
         </div>
       </div>
 
@@ -134,7 +149,7 @@
       </div>
 
       <nav class="tools" aria-label="Edit tools">
-        <button class="tool" type="button" data-command="select-all">All</button>
+        <button class="tool" type="button" data-command="select-all">Select all</button>
         <button class="tool" type="button" data-command="trim">Trim</button>
         <button class="tool" type="button" data-command="cut">Cut</button>
         <button class="tool" type="button" data-command="copy">Copy</button>

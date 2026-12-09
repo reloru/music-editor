@@ -21,7 +21,11 @@ playhead that keeps itself on screen while playing.
 type into. They accept `m:ss.cc`, `h:mm:ss.cc` or plain seconds (`83.45`), since
 the iOS decimal keypad has no colon key, and take a comma as the decimal
 separator. Typing one end of a selection when nothing is selected anchors the
-other at the nearest end of the track.
+other at the nearest end of the track. **Select all**, at the end of the
+selection row, selects the whole track in one tap (it reads "All" on phones
+narrower than 390 px, where the full label does not fit beside the two
+fields); the same command is the first chip in the tools strip, which is the
+one to use in landscape, where the readout is hidden.
 
 **Waveform** — stereo lanes with a peak envelope and an RMS body, a time ruler,
 clipping markers, and a peak pyramid behind it so a five-minute track redraws at
@@ -192,8 +196,8 @@ full scale, and clamping happens once, at export.
 ## Testing
 
 ```bash
-npm test          # 279 unit tests
-npm run test:e2e  # 26 end-to-end tests in a real browser
+npm test          # 306 unit tests
+npm run test:e2e  # 28 end-to-end tests in a real browser
 ```
 
 The end-to-end suite drives the built app in Chromium at 430 × 932 with touch
