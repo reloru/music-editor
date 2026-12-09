@@ -79,6 +79,13 @@ a link.
   Island and the transport clears the home indicator.
 - Declares a `playback` audio session, so the editor stays audible with the
   ring/silent switch on.
+- Leaving the app and coming back does not leave Play silent. When iOS
+  interrupts the audio context, or brings it back reporting `running` with a
+  clock that no longer moves, the transport stops where it was and the next tap
+  starts a fresh context. Resuming the old one is not enough: WebKit parks
+  `resume()` on a context whose media session is still interrupted, which after
+  a trip to the background may last indefinitely. The decoded track is reused,
+  since an AudioBuffer belongs to no context.
 - Opening a file never waits on the audio context being allowed to start.
   `resume()` on a context that may not start is specified to leave its promise
   pending rather than reject it, so awaiting one outside a user gesture hangs
@@ -196,8 +203,8 @@ full scale, and clamping happens once, at export.
 ## Testing
 
 ```bash
-npm test          # 306 unit tests
-npm run test:e2e  # 28 end-to-end tests in a real browser
+npm test          # 328 unit tests
+npm run test:e2e  # 29 end-to-end tests in a real browser
 ```
 
 The end-to-end suite drives the built app in Chromium at 430 × 932 with touch
@@ -280,6 +287,12 @@ anything past the right edge is not merely awkward, it is unreachable.
 
 ## Known limits
 
+- Decoding uses the phone's own decoder, which can return less than the whole
+  file without an error. Every decode is checked against the length the file
+  itself describes: the WAV header, a count of every MP3 frame, or the MP4
+  movie header. A WAV that comes back short is re-read with the built-in WAV
+  reader in full; a short MP3 or M4A still opens, with a message giving how
+  much was decoded out of how much.
 - Undo history is capped by both entry count and total bytes (160 MB and 12
   entries by default), because a five-minute stereo buffer is roughly 115 MB and
   iOS will kill a tab that grows too far. Redo states are dropped before undo

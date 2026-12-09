@@ -46,5 +46,11 @@ npm run test:e2e -- --trace off   # Playwright, Chromium at 430 × 932 with touc
   no page scroll. The e2e suite and `tools/layout-check.mjs` both check this.
 - The readout rows are hidden in phone landscape (`max-height: 480px`), so
   anything placed only there is unavailable in landscape.
+- Anything that starts audio calls `AudioEngine.ensureContext()` from the tap,
+  before its first `await`: that is where a context iOS interrupted gets
+  replaced, and creating or resuming one needs the gesture.
+- `src/audio/media-length.ts` reads a file's length from its own structure;
+  `decode.ts` compares the platform decode against it. `test/media-length.test.ts`
+  builds real 8:28 files with ffmpeg and skips without it.
 - Effects are ports of ffmpeg filters and are compared against real ffmpeg
   output in `test/effects-ffmpeg.test.ts`.

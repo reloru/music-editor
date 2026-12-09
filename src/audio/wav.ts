@@ -84,6 +84,40 @@ export function isWav(bytes: Uint8Array): boolean {
  */
 export function decodeWav(input: ArrayBuffer | Uint8Array): Pcm {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const { format, channels, sampleRate, bitDepth, dataOffset, dataLength } = readWavHeader(bytes);
+
+  if (format !== FORMAT_PCM && format !== FORMAT_FLOAT) {
+    throw new Error(`Unsupported WAV encoding (format ${format})`);
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const bytesPerSample = bitDepth / 8;
+  const blockAlign = bytesPerSample * channels;
+  const frames = Math.floor(dataLength / blockAlign);
+  const pcm = createPcm(channels, frames, sampleRate);
+
+  for (let frame = 0; frame < frames; frame++) {
+    const frameStart = dataOffset + frame * blockAlign;
+    for (let c = 0; c < channels; c++) {
+      const at = frameStart + c * bytesPerSample;
+      pcm.channels[c][frame] = readSample(view, at, bitDepth, format);
+    }
+  }
+  return pcm;
+}
+
+export interface WavHeader {
+  format: number;
+  channels: number;
+  sampleRate: number;
+  bitDepth: number;
+  dataOffset: number;
+  /** Bytes of sample data actually present, which a streamed header can overstate. */
+  dataLength: number;
+}
+
+/** Reads the `fmt ` and `data` chunks without touching the samples. */
+export function readWavHeader(bytes: Uint8Array): WavHeader {
   if (!isWav(bytes)) throw new Error('Not a RIFF/WAVE file');
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -123,23 +157,7 @@ export function decodeWav(input: ArrayBuffer | Uint8Array): Pcm {
   if (dataOffset < 0 || channels === 0 || sampleRate === 0) {
     throw new Error('WAV file is missing a fmt or data chunk');
   }
-  if (format !== FORMAT_PCM && format !== FORMAT_FLOAT) {
-    throw new Error(`Unsupported WAV encoding (format ${format})`);
-  }
-
-  const bytesPerSample = bitDepth / 8;
-  const blockAlign = bytesPerSample * channels;
-  const frames = Math.floor(dataLength / blockAlign);
-  const pcm = createPcm(channels, frames, sampleRate);
-
-  for (let frame = 0; frame < frames; frame++) {
-    const frameStart = dataOffset + frame * blockAlign;
-    for (let c = 0; c < channels; c++) {
-      const at = frameStart + c * bytesPerSample;
-      pcm.channels[c][frame] = readSample(view, at, bitDepth, format);
-    }
-  }
-  return pcm;
+  return { format, channels, sampleRate, bitDepth, dataOffset, dataLength };
 }
 
 function readSample(view: DataView, at: number, bitDepth: number, format: number): number {
